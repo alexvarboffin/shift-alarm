@@ -54,8 +54,4 @@ object AlarmRestore {
             pendingSnoozeShiftName = snoozeName,
         )
     }
-
-    /** After Stop the snooze marker is gone; the next regular shift is armed immediately. */
-    fun afterStop(request: AlarmRestoreRequest): AlarmRestoreResult =
-        resolve(request.copy(pendingSnoozeEpochMillis = null, pendingSnoozeShiftName = ""))
 }
