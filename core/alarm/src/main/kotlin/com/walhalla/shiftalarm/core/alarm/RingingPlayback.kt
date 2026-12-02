@@ -9,7 +9,6 @@ import android.os.Build
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
-import com.walhalla.shiftalarm.core.model.RingingFlag
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -25,10 +24,10 @@ internal object RingingState {
 
     /**
      * Single exit reset for Stop, Snooze, and timeout auto-snooze.
-     * Call before startService or scheduler work.
+     * Call first, before startService or scheduler work.
      */
     fun end() {
-        RingingFlag.reset(ringing)
+        ringing.value = false
     }
 }
 
