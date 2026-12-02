@@ -17,9 +17,11 @@ import android.os.IBinder
 import android.os.PowerManager
 import android.os.UserManager
 import androidx.core.app.NotificationCompat
+import com.walhalla.shiftalarm.core.model.MonotonicClock
 import com.walhalla.shiftalarm.core.model.RingEndDecision
 import com.walhalla.shiftalarm.core.model.RingEndReason
 import com.walhalla.shiftalarm.core.model.RingTimeout
+import com.walhalla.shiftalarm.core.model.RingTimeoutTick
 import com.walhalla.shiftalarm.core.model.ringPresentation
 import com.walhalla.shiftalarm.core.model.SettingsRepository
 import com.walhalla.shiftalarm.core.model.UserSettings
@@ -39,6 +41,8 @@ class RingingService : Service(), KoinComponent {
 
     private val clock: Clock by inject()
 
+    private val monotonicClock: MonotonicClock by inject()
+
     private val scope: CoroutineScope by inject(ApplicationScope)
 
     private var wakeLock: PowerManager.WakeLock? = null
@@ -49,13 +53,22 @@ class RingingService : Service(), KoinComponent {
             val minutes = resolveSnoozeMinutes(isUserUnlocked()) {
                 settingsRepository.settings.first().snoozeMinutes
             }
-            val tick = RingTimeout.onTimeoutTick(
-                stillRinging = RingingState.isRinging.value,
-                clock = clock,
-                snoozeMinutes = minutes,
-                elapsedMillis = clock.millis() - ringStartedAt,
-            )
-            if (tick != null) executeRingEnd(RingEndReason.Timeout)
+            val elapsed = monotonicClock.elapsedRealtime() - ringStartedAt
+            when (
+                val tick = RingTimeout.tick(
+                    stillRinging = RingingState.isRinging.value,
+                    clock = clock,
+                    snoozeMinutes = minutes,
+                    elapsedMillis = elapsed,
+                )
+            ) {
+                is RingTimeoutTick.Due -> executeRingEnd(RingEndReason.Timeout)
+                is RingTimeoutTick.Rearm -> {
+                    handler.removeCallbacks(autoStop)
+                    handler.postDelayed(autoStop, tick.remainingMillis)
+                }
+                RingTimeoutTick.NotRinging -> Unit
+            }
         }
     }
     private var ringingShiftName: String = "Смена"
@@ -86,7 +99,7 @@ class RingingService : Service(), KoinComponent {
         val triggerAt = intent?.getLongExtra(AlarmIntents.EXTRA_TRIGGER_AT_MILLIS, now) ?: now
         val snooze = intent?.getBooleanExtra(AlarmIntents.EXTRA_SNOOZE, false) ?: false
         ringingShiftName = shiftName
-        ringStartedAt = now
+        ringStartedAt = monotonicClock.elapsedRealtime()
         FallbackRingNotification.cancel(this)
         acquireWakeLock()
         enterForeground(buildNotification(shiftName, triggerAt, snooze))
@@ -123,7 +136,7 @@ class RingingService : Service(), KoinComponent {
             }
             when (val decision = RingTimeout.decide(reason, clock, minutes)) {
                 is RingEndDecision.Snooze ->
-                    scheduler.snooze(decision.minutes, ringingShiftName.ifBlank { "Смена" })
+                    scheduler.snooze(decision.atEpochMillis, ringingShiftName.ifBlank { "Смена" })
                 RingEndDecision.StopAndScheduleNext -> scheduler.dismiss()
             }
         }
