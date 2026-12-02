@@ -75,4 +75,51 @@ class RingingExitTest {
         )
         assertEquals(RingTimeoutTick.Rearm(7 * 60 * 1000L), tick)
     }
+
+    @Test
+    fun tickOneMillisecondBeforeTenMinutesRearmsForOneMs() {
+        val tick = RingTimeout.tick(
+            stillRinging = true,
+            clock = clockAt(1_000L),
+            snoozeMinutes = 10,
+            elapsedMillis = RingTimeout.DURATION_MILLIS - 1,
+        )
+        assertEquals(RingTimeoutTick.Rearm(1L), tick)
+    }
+
+    @Test
+    fun stopAndTimeoutInTheSameWindowYieldOneDismissAndZeroSnooze() {
+        var session = RingSession(activeRingId = 1L, ended = false)
+        val effects = mutableListOf<RingEndEffect>()
+        val first = RingTimeout.tryEnd(session, RingEndReason.UserStop, capturedRingId = 1L)
+        session = first.first
+        effects += first.second
+        val second = RingTimeout.tryEnd(session, RingEndReason.Timeout, capturedRingId = 1L)
+        session = second.first
+        effects += second.second
+        assertEquals(listOf(RingEndEffect.Dismiss, RingEndEffect.Ignore), effects)
+        assertEquals(1, effects.count { it == RingEndEffect.Dismiss })
+        assertEquals(0, effects.count { it == RingEndEffect.Snooze })
+        assertEquals(true, session.ended)
+    }
+
+    @Test
+    fun staleRingIdTimeoutIsIgnored() {
+        val session = RingSession(activeRingId = 2L, ended = false)
+        val (next, effect) = RingTimeout.tryEnd(session, RingEndReason.Timeout, capturedRingId = 1L)
+        assertEquals(RingEndEffect.Ignore, effect)
+        assertEquals(false, next.ended)
+        assertEquals(2L, next.activeRingId)
+    }
+
+    @Test
+    fun secondEndIsIgnored() {
+        var session = RingSession(activeRingId = 1L, ended = false)
+        val first = RingTimeout.tryEnd(session, RingEndReason.UserStop, capturedRingId = 1L)
+        session = first.first
+        assertEquals(RingEndEffect.Dismiss, first.second)
+        val second = RingTimeout.tryEnd(session, RingEndReason.UserSnooze, capturedRingId = 1L)
+        assertEquals(RingEndEffect.Ignore, second.second)
+        assertEquals(true, second.first.ended)
+    }
 }

@@ -13,7 +13,11 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
-/** Process-wide "a ring is going on" flag. Written only by the service and [ServiceRingingController]. */
+/**
+ * UI-only "a ring is going on" flag. Not a session guard: end races are decided
+ * in [com.walhalla.shiftalarm.core.model.RingTimeout.tryEnd] and by the service
+ * session ([activeRingId] + [ended]). [end] only sets the flag to false.
+ */
 internal object RingingState {
     private val ringing = MutableStateFlow(false)
     val isRinging: StateFlow<Boolean> = ringing.asStateFlow()
@@ -22,10 +26,6 @@ internal object RingingState {
         ringing.value = value
     }
 
-    /**
-     * Single exit reset for Stop, Snooze, and timeout auto-snooze.
-     * Call first, before startService or scheduler work.
-     */
     fun end() {
         ringing.value = false
     }
