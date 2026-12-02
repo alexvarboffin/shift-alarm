@@ -4,6 +4,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.util.Log
+import com.walhalla.shiftalarm.core.model.RescheduleActions
 import java.time.Clock
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
@@ -28,7 +29,7 @@ class RescheduleReceiver : BroadcastReceiver(), KoinComponent {
 
     override fun onReceive(context: Context, intent: Intent) {
         val action = intent.action
-        if (action !in ALLOWED_ACTIONS) {
+        if (!RescheduleActions.isAllowed(action)) {
             Log.w(TAG, "Ignored unexpected action $action")
             return
         }
@@ -46,13 +47,5 @@ class RescheduleReceiver : BroadcastReceiver(), KoinComponent {
 
     private companion object {
         const val TAG: String = "ShiftAlarm"
-
-        val ALLOWED_ACTIONS: Set<String> = setOf(
-            Intent.ACTION_LOCKED_BOOT_COMPLETED,
-            Intent.ACTION_BOOT_COMPLETED,
-            Intent.ACTION_TIME_CHANGED,
-            Intent.ACTION_TIMEZONE_CHANGED,
-            Intent.ACTION_MY_PACKAGE_REPLACED,
-        )
     }
 }

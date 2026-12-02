@@ -57,7 +57,7 @@ private class CountingScheduler : AlarmScheduler {
 
     override suspend fun cancelNext() = Unit
 
-    override suspend fun snooze(minutes: Int, shiftName: String) = Unit
+    override suspend fun snooze(atEpochMillis: Long, shiftName: String) = Unit
 
     override suspend fun dismiss() = Unit
 

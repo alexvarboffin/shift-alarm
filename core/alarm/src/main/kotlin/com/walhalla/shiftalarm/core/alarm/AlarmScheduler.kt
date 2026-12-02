@@ -10,7 +10,8 @@ interface AlarmScheduler {
 
     suspend fun cancelNext()
 
-    suspend fun snooze(minutes: Int, shiftName: String)
+    /** [atEpochMillis] is computed once by [com.walhalla.shiftalarm.core.model.RingTimeout.decide]. */
+    suspend fun snooze(atEpochMillis: Long, shiftName: String)
 
     suspend fun dismiss()
 

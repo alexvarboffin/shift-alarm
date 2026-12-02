@@ -53,20 +53,69 @@ object RingTimeout {
         }
     }
 
-    /** True at exactly 10 minutes and later. */
+    /** True at exactly 10 minutes and later. [elapsedMillis] must be monotonic, not wall-clock. */
     fun isDue(elapsedMillis: Long): Boolean = elapsedMillis >= DURATION_MILLIS
 
+    /** Remaining time until the 10-minute auto-snooze, from a monotonic [elapsedMillis]. */
+    fun remainingMillis(elapsedMillis: Long): Long =
+        (DURATION_MILLIS - elapsedMillis.coerceAtLeast(0L)).coerceAtLeast(0L)
+
     /**
-     * Timeout tick. If the ring already ended (Stop or Snooze), returns null — no auto-snooze.
-     * If still ringing and [isDue], auto-snoozes. The chain has no cap.
+     * Timeout tick. [elapsedMillis] comes from [MonotonicClock], so a wall-clock jump
+     * cannot skip or delay the timeout.
+     *
+     * If the ring already ended, [RingTimeoutTick.NotRinging] — no auto-snooze.
+     * If still ringing but not yet due, [RingTimeoutTick.Rearm] with the remaining delay.
+     * If due, auto-snoozes. The chain has no cap.
      */
-    fun onTimeoutTick(
+    fun tick(
         stillRinging: Boolean,
         clock: Clock,
         snoozeMinutes: Int,
         elapsedMillis: Long,
-    ): RingEndDecision? {
-        if (!stillRinging || !isDue(elapsedMillis)) return null
-        return decide(RingEndReason.Timeout, clock, snoozeMinutes)
+    ): RingTimeoutTick {
+        if (!stillRinging) return RingTimeoutTick.NotRinging
+        if (!isDue(elapsedMillis)) return RingTimeoutTick.Rearm(remainingMillis(elapsedMillis))
+        val decision = decide(RingEndReason.Timeout, clock, snoozeMinutes)
+        return RingTimeoutTick.Due(decision as RingEndDecision.Snooze)
     }
+
+    /**
+     * Whether this end should run. Timeout must pass the [capturedRingId] taken
+     * at postDelayed time. Stop/Snooze pass the current [RingSession.activeRingId].
+     * The first accepted end marks [RingSession.ended]; later or stale attempts
+     * are ignored and must not schedule a second dismiss or snooze.
+     */
+    fun tryEnd(
+        session: RingSession,
+        reason: RingEndReason,
+        capturedRingId: Long,
+    ): Pair<RingSession, RingEndEffect> {
+        if (session.ended || capturedRingId != session.activeRingId) {
+            return session to RingEndEffect.Ignore
+        }
+        val next = session.copy(ended = true)
+        val effect = when (reason) {
+            RingEndReason.UserStop -> RingEndEffect.Dismiss
+            RingEndReason.UserSnooze, RingEndReason.Timeout -> RingEndEffect.Snooze
+        }
+        return next to effect
+    }
+}
+
+data class RingSession(
+    val activeRingId: Long,
+    val ended: Boolean,
+)
+
+sealed interface RingEndEffect {
+    data object Dismiss : RingEndEffect
+    data object Snooze : RingEndEffect
+    data object Ignore : RingEndEffect
+}
+
+sealed interface RingTimeoutTick {
+    data class Due(val decision: RingEndDecision.Snooze) : RingTimeoutTick
+    data class Rearm(val remainingMillis: Long) : RingTimeoutTick
+    data object NotRinging : RingTimeoutTick
 }

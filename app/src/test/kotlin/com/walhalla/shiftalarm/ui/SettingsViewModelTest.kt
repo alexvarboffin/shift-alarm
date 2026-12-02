@@ -394,7 +394,7 @@ private class FakeSettingsRepository(
 private class GrantingScheduler(private val granted: Boolean) : AlarmScheduler {
     override suspend fun scheduleNext(nowEpochMillis: Long) = Unit
     override suspend fun cancelNext() = Unit
-    override suspend fun snooze(minutes: Int, shiftName: String) = Unit
+    override suspend fun snooze(atEpochMillis: Long, shiftName: String) = Unit
     override suspend fun dismiss() = Unit
     override fun canScheduleExactAlarms(): Boolean = granted
     override fun canUseFullScreenIntent(): Boolean = granted

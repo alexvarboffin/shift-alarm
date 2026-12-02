@@ -1,5 +1,7 @@
 package com.walhalla.shiftalarm.core.alarm
 
+import com.walhalla.shiftalarm.core.model.MonotonicClock
+import com.walhalla.shiftalarm.core.model.SystemZoneClock
 import java.time.Clock
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -15,7 +17,8 @@ val ApplicationScope: Qualifier = named("ApplicationScope")
 
 val alarmModule = module {
     single<CoroutineScope>(ApplicationScope) { CoroutineScope(SupervisorJob() + Dispatchers.Default) }
-    single<Clock> { Clock.systemDefaultZone() }
+    single<Clock> { SystemZoneClock }
+    single<MonotonicClock> { SystemMonotonicClock() }
     single { DeviceProtectedAlarmStore(androidContext()) }
     single { AlarmManagerAlarmScheduler(androidContext(), get(), get(), get(), get(), get()) } bind AlarmScheduler::class
     single { ServiceRingingController(androidContext()) } bind RingingController::class

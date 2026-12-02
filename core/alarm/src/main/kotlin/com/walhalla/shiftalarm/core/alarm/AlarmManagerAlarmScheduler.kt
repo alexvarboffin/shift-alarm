@@ -15,15 +15,13 @@ import androidx.core.app.NotificationCompat
 import com.walhalla.shiftalarm.core.model.AlarmException
 import com.walhalla.shiftalarm.core.model.AlarmRepository
 import com.walhalla.shiftalarm.core.model.DayOverride
-import com.walhalla.shiftalarm.core.model.NextAlarmPlanner
-import com.walhalla.shiftalarm.core.model.NextTriggerSelector
-import com.walhalla.shiftalarm.core.model.RingTimeout
+import com.walhalla.shiftalarm.core.model.AlarmRestore
+import com.walhalla.shiftalarm.core.model.AlarmRestoreRequest
 import com.walhalla.shiftalarm.core.model.ScheduledTrigger
 import com.walhalla.shiftalarm.core.model.SettingsRepository
 import com.walhalla.shiftalarm.core.model.ShiftPattern
 import com.walhalla.shiftalarm.core.model.ShiftRepository
 import java.time.Clock
-import java.time.Instant
 import kotlinx.coroutines.flow.first
 
 class AlarmManagerAlarmScheduler(
@@ -43,34 +41,34 @@ class AlarmManagerAlarmScheduler(
             return
         }
         migrateDirectBootSnapshot()
-        val now = Instant.ofEpochMilli(nowEpochMillis).atZone(clock.zone)
         val pattern = shiftRepository.observeActivePattern().first()
         val overrides = shiftRepository.observeOverrides().first()
         val exceptions = alarmRepository.observeExceptions().first()
         val settings = settingsRepository.settings.first()
-
-        var snoozeEpoch = settings.pendingSnoozeAtEpochMillis
-        var snoozeName = settings.pendingSnoozeShiftName
-        if (snoozeEpoch != null && snoozeEpoch <= nowEpochMillis) {
-            settingsRepository.setPendingSnooze(null, "")
-            snoozeEpoch = null
-            snoozeName = ""
-        }
-
-        val selected = chooseTrigger(
-            now = now,
-            pattern = pattern,
-            overrides = overrides,
-            exceptions = exceptions,
-            snoozeEpochMillis = snoozeEpoch,
-            snoozeShiftName = snoozeName,
+        val restored = AlarmRestore.resolve(
+            AlarmRestoreRequest(
+                nowEpochMillis = nowEpochMillis,
+                zone = clock.zone,
+                pattern = pattern,
+                overrides = overrides,
+                exceptions = exceptions,
+                pendingSnoozeEpochMillis = settings.pendingSnoozeAtEpochMillis,
+                pendingSnoozeShiftName = settings.pendingSnoozeShiftName,
+            ),
         )
+        if (settings.pendingSnoozeAtEpochMillis != restored.pendingSnoozeEpochMillis) {
+            settingsRepository.setPendingSnooze(
+                restored.pendingSnoozeEpochMillis,
+                restored.pendingSnoozeShiftName,
+            )
+        }
+        val selected = restored.selected
         val snapshot = DirectBootSnapshot(
             triggerEpochMillis = selected?.epochMillis,
             shiftName = selected?.shiftName.orEmpty(),
             snooze = selected?.snooze == true,
-            snoozeEpochMillis = snoozeEpoch,
-            snoozeShiftName = snoozeName,
+            snoozeEpochMillis = restored.pendingSnoozeEpochMillis,
+            snoozeShiftName = restored.pendingSnoozeShiftName,
             pattern = pattern,
             overrides = overrides,
             exceptions = exceptions,
@@ -97,8 +95,8 @@ class AlarmManagerAlarmScheduler(
         }
     }
 
-    override suspend fun snooze(minutes: Int, shiftName: String) {
-        val at = RingTimeout.snoozeAt(clock, minutes)
+    override suspend fun snooze(atEpochMillis: Long, shiftName: String) {
+        val at = atEpochMillis
         if (!context.isUserUnlocked()) {
             val current = directBootStore.read() ?: DirectBootSnapshot(
                 triggerEpochMillis = at,
@@ -179,59 +177,32 @@ class AlarmManagerAlarmScheduler(
         )
     }
 
-    private fun chooseTrigger(
-        now: java.time.ZonedDateTime,
-        pattern: ShiftPattern?,
-        overrides: List<DayOverride>,
-        exceptions: List<AlarmException>,
-        snoozeEpochMillis: Long?,
-        snoozeShiftName: String,
-    ): ScheduledTrigger? {
-        val planned = pattern?.let {
-            NextAlarmPlanner.earliest(
-                now = now,
-                pattern = it,
-                overrides = overrides.associateBy { override -> override.date },
-                alarmExceptions = exceptions.associateBy { exception -> exception.date },
-            )
-        }
-        return NextTriggerSelector.select(
-            nowEpochMillis = now.toInstant().toEpochMilli(),
-            snoozeEpochMillis = snoozeEpochMillis,
-            snoozeShiftName = snoozeShiftName,
-            planned = planned,
-        )
-    }
-
     private suspend fun scheduleFromDirectBoot(nowEpochMillis: Long) {
         val snapshot = directBootStore.read()
         if (snapshot == null) {
             alarmManager.cancel(firePending())
             return
         }
-        val now = Instant.ofEpochMilli(nowEpochMillis).atZone(clock.zone)
-        var snoozeEpoch = snapshot.snoozeEpochMillis
-        var snoozeName = snapshot.snoozeShiftName
-        if (snoozeEpoch != null && snoozeEpoch <= nowEpochMillis) {
-            snoozeEpoch = null
-            snoozeName = ""
-        }
-        val selected = chooseTrigger(
-            now = now,
-            pattern = snapshot.pattern,
-            overrides = snapshot.overrides,
-            exceptions = snapshot.exceptions,
-            snoozeEpochMillis = snoozeEpoch,
-            snoozeShiftName = snoozeName,
+        val restored = AlarmRestore.resolve(
+            AlarmRestoreRequest(
+                nowEpochMillis = nowEpochMillis,
+                zone = clock.zone,
+                pattern = snapshot.pattern,
+                overrides = snapshot.overrides,
+                exceptions = snapshot.exceptions,
+                pendingSnoozeEpochMillis = snapshot.snoozeEpochMillis,
+                pendingSnoozeShiftName = snapshot.snoozeShiftName,
+            ),
         )
+        val selected = restored.selected
         arm(
             selected,
             snapshot.copy(
                 triggerEpochMillis = selected?.epochMillis,
                 shiftName = selected?.shiftName.orEmpty(),
                 snooze = selected?.snooze == true,
-                snoozeEpochMillis = snoozeEpoch,
-                snoozeShiftName = snoozeName,
+                snoozeEpochMillis = restored.pendingSnoozeEpochMillis,
+                snoozeShiftName = restored.pendingSnoozeShiftName,
             ),
         )
     }

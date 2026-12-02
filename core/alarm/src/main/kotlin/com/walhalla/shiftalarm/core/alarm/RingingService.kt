@@ -17,9 +17,13 @@ import android.os.IBinder
 import android.os.PowerManager
 import android.os.UserManager
 import androidx.core.app.NotificationCompat
+import com.walhalla.shiftalarm.core.model.MonotonicClock
 import com.walhalla.shiftalarm.core.model.RingEndDecision
+import com.walhalla.shiftalarm.core.model.RingEndEffect
 import com.walhalla.shiftalarm.core.model.RingEndReason
+import com.walhalla.shiftalarm.core.model.RingSession
 import com.walhalla.shiftalarm.core.model.RingTimeout
+import com.walhalla.shiftalarm.core.model.RingTimeoutTick
 import com.walhalla.shiftalarm.core.model.ringPresentation
 import com.walhalla.shiftalarm.core.model.SettingsRepository
 import com.walhalla.shiftalarm.core.model.UserSettings
@@ -27,6 +31,9 @@ import java.time.Clock
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
 
@@ -39,25 +46,18 @@ class RingingService : Service(), KoinComponent {
 
     private val clock: Clock by inject()
 
+    private val monotonicClock: MonotonicClock by inject()
+
     private val scope: CoroutineScope by inject(ApplicationScope)
 
     private var wakeLock: PowerManager.WakeLock? = null
     private val playback by lazy { RingingPlayback(this) }
     private val handler = Handler(Looper.getMainLooper())
-    private val autoStop = Runnable {
-        scope.launch {
-            val minutes = resolveSnoozeMinutes(isUserUnlocked()) {
-                settingsRepository.settings.first().snoozeMinutes
-            }
-            val tick = RingTimeout.onTimeoutTick(
-                stillRinging = RingingState.isRinging.value,
-                clock = clock,
-                snoozeMinutes = minutes,
-                elapsedMillis = clock.millis() - ringStartedAt,
-            )
-            if (tick != null) executeRingEnd(RingEndReason.Timeout)
-        }
-    }
+    private val endMutex = Mutex()
+    private var autoStopRunnable: Runnable? = null
+    private var nextRingId: Long = 0L
+    private var activeRingId: Long = 0L
+    private var ended: Boolean = true
     private var ringingShiftName: String = "Смена"
     private var ringStartedAt: Long = 0L
 
@@ -65,15 +65,15 @@ class RingingService : Service(), KoinComponent {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
-            ACTION_STOP -> scope.launch { executeRingEnd(RingEndReason.UserStop) }
-            ACTION_SNOOZE -> scope.launch { executeRingEnd(RingEndReason.UserSnooze) }
+            ACTION_STOP -> scope.launch { tryExecuteRingEnd(RingEndReason.UserStop, capturedRingId = null) }
+            ACTION_SNOOZE -> scope.launch { tryExecuteRingEnd(RingEndReason.UserSnooze, capturedRingId = null) }
             else -> startRinging(intent)
         }
         return START_NOT_STICKY
     }
 
     override fun onDestroy() {
-        handler.removeCallbacks(autoStop)
+        cancelAutoStop()
         playback.stop()
         RingingState.end()
         releaseWakeLock()
@@ -86,13 +86,13 @@ class RingingService : Service(), KoinComponent {
         val triggerAt = intent?.getLongExtra(AlarmIntents.EXTRA_TRIGGER_AT_MILLIS, now) ?: now
         val snooze = intent?.getBooleanExtra(AlarmIntents.EXTRA_SNOOZE, false) ?: false
         ringingShiftName = shiftName
-        ringStartedAt = now
+        val ringId = beginRingSession()
         FallbackRingNotification.cancel(this)
+        releaseWakeLock()
         acquireWakeLock()
         enterForeground(buildNotification(shiftName, triggerAt, snooze))
         RingingState.set(true)
-        handler.removeCallbacks(autoStop)
-        handler.postDelayed(autoStop, RingTimeout.DURATION_MILLIS)
+        armAutoStop(ringId, RingTimeout.DURATION_MILLIS)
         scope.launch {
             val vibration = if (isUserUnlocked()) {
                 runCatching { settingsRepository.settings.first().vibrationEnabled }.getOrDefault(true)
@@ -100,6 +100,52 @@ class RingingService : Service(), KoinComponent {
                 true
             }
             handler.post { if (RingingState.isRinging.value) playback.start(vibration) }
+        }
+    }
+
+    private fun beginRingSession(): Long = runBlocking {
+        endMutex.withLock {
+            nextRingId += 1L
+            activeRingId = nextRingId
+            ended = false
+            ringStartedAt = monotonicClock.elapsedRealtime()
+            activeRingId
+        }
+    }
+
+    private fun cancelAutoStop() {
+        autoStopRunnable?.let { handler.removeCallbacks(it) }
+        autoStopRunnable = null
+    }
+
+    private fun armAutoStop(ringId: Long, delayMillis: Long) {
+        cancelAutoStop()
+        val task = Runnable { scope.launch { onAutoStop(ringId) } }
+        autoStopRunnable = task
+        handler.postDelayed(task, delayMillis)
+    }
+
+    private suspend fun onAutoStop(capturedRingId: Long) {
+        val stillCurrent = endMutex.withLock { capturedRingId == activeRingId && !ended }
+        if (!stillCurrent) return
+        val minutes = resolveSnoozeMinutes(isUserUnlocked()) {
+            settingsRepository.settings.first().snoozeMinutes
+        }
+        val elapsed = monotonicClock.elapsedRealtime() - ringStartedAt
+        when (
+            val tick = RingTimeout.tick(
+                stillRinging = true,
+                clock = clock,
+                snoozeMinutes = minutes,
+                elapsedMillis = elapsed,
+            )
+        ) {
+            is RingTimeoutTick.Due -> tryExecuteRingEnd(RingEndReason.Timeout, capturedRingId)
+            is RingTimeoutTick.Rearm -> {
+                val rearm = endMutex.withLock { capturedRingId == activeRingId && !ended }
+                if (rearm) armAutoStop(capturedRingId, tick.remainingMillis)
+            }
+            RingTimeoutTick.NotRinging -> Unit
         }
     }
 
@@ -111,7 +157,14 @@ class RingingService : Service(), KoinComponent {
         }
     }
 
-    private suspend fun executeRingEnd(reason: RingEndReason) {
+    private suspend fun tryExecuteRingEnd(reason: RingEndReason, capturedRingId: Long?) {
+        val effect = endMutex.withLock {
+            val id = capturedRingId ?: activeRingId
+            val (next, effect) = RingTimeout.tryEnd(RingSession(activeRingId, ended), reason, id)
+            ended = next.ended
+            effect
+        }
+        if (effect is RingEndEffect.Ignore) return
         RingingState.end()
         runThenStopRinging(::stopRinging) {
             val minutes = if (reason == RingEndReason.UserStop) {
@@ -123,14 +176,14 @@ class RingingService : Service(), KoinComponent {
             }
             when (val decision = RingTimeout.decide(reason, clock, minutes)) {
                 is RingEndDecision.Snooze ->
-                    scheduler.snooze(decision.minutes, ringingShiftName.ifBlank { "Смена" })
+                    scheduler.snooze(decision.atEpochMillis, ringingShiftName.ifBlank { "Смена" })
                 RingEndDecision.StopAndScheduleNext -> scheduler.dismiss()
             }
         }
     }
 
     private fun stopRinging() {
-        handler.removeCallbacks(autoStop)
+        cancelAutoStop()
         playback.stop()
         RingingState.end()
         releaseWakeLock()
@@ -185,7 +238,6 @@ class RingingService : Service(), KoinComponent {
     }
 
     private fun acquireWakeLock() {
-        if (wakeLock?.isHeld == true) return
         val power = getSystemService(PowerManager::class.java)
         wakeLock = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "shiftalarm:ringing").apply {
             setReferenceCounted(false)
