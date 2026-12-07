@@ -18,6 +18,15 @@ val shiftKeyAlias: String? = env("SHIFT_KEY_ALIAS")
 val shiftKeyPassword: String? = env("SHIFT_KEY_PASSWORD")
 val hasReleaseKeystore = listOf(shiftKeystorePath, shiftStorePassword, shiftKeyAlias, shiftKeyPassword).all { it != null }
 
+// App version lives in gradle.properties (VERSION_CODE / VERSION_NAME); CI or a release
+// build may override it with -PVERSION_CODE=... -PVERSION_NAME=...
+fun requiredProp(name: String): String =
+    providers.gradleProperty(name).orNull?.trim()?.takeIf { it.isNotEmpty() }
+        ?: error("$name is missing in gradle.properties")
+val appVersionCode: Int = requiredProp("VERSION_CODE").toIntOrNull()?.takeIf { it > 0 }
+    ?: error("VERSION_CODE must be a positive integer")
+val appVersionName: String = requiredProp("VERSION_NAME")
+
 android {
     namespace = "com.walhalla.shiftalarm"
     compileSdk = 36
@@ -26,8 +35,8 @@ android {
         applicationId = "com.walhalla.shiftalarm"
         minSdk = 24
         targetSdk = 36
-        versionCode = 2
-        versionName = "0.1.1"
+        versionCode = appVersionCode
+        versionName = appVersionName
     }
 
     signingConfigs {
