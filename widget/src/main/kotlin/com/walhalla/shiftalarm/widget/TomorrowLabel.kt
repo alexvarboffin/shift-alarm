@@ -9,6 +9,7 @@ import java.util.Locale
 internal val CLOCK_CHANGE_ACTIONS: Set<String> = setOf(
     "android.intent.action.TIMEZONE_CHANGED",
     "android.intent.action.TIME_SET",
+    "android.intent.action.DATE_CHANGED",
 )
 
 internal fun isClockChangeAction(action: String?): Boolean =

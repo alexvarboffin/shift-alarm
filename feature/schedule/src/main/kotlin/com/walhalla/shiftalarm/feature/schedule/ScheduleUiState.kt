@@ -16,6 +16,7 @@ data class ScheduleUiState(
     val isLoading: Boolean = true,
     val patterns: List<PatternSummary> = emptyList(),
     val activePatternId: String? = null,
+    val today: LocalDate = LocalDate.now(),
     val editor: PatternEditorUiState? = null,
     /** Reading failed. Cleared only by [ScheduleEvent.Retry]. */
     val loadError: UiText? = null,

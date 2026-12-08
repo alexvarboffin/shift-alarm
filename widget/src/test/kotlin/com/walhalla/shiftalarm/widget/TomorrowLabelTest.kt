@@ -8,6 +8,7 @@ class TomorrowLabelTest {
     fun clockChangesCoverZoneAndTimeSet() {
         assertEquals(true, isClockChangeAction("android.intent.action.TIMEZONE_CHANGED"))
         assertEquals(true, isClockChangeAction("android.intent.action.TIME_SET"))
+        assertEquals(true, isClockChangeAction("android.intent.action.DATE_CHANGED"))
         assertEquals(false, isClockChangeAction("android.intent.action.BOOT_COMPLETED"))
         assertEquals(false, isClockChangeAction(null))
     }

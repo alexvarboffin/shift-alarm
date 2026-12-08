@@ -25,11 +25,14 @@ import java.time.LocalDate
 import java.time.YearMonth
 import java.time.ZonedDateTime
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.stateIn
@@ -42,16 +45,26 @@ class CalendarViewModel(
     private val widgetRefresher: HomeWidgetRefresher,
     private val savedState: SavedStateHandle,
     private val clock: Clock,
+    dateTicks: Flow<Unit> = emptyFlow(),
+    scopeOverride: CoroutineScope? = null,
 ) : ViewModel() {
+    private val workScope = scopeOverride ?: viewModelScope
     private val month = MutableStateFlow(restoreMonth(savedState, clock))
     private val selectedDate = MutableStateFlow(restoreDay(savedState))
     private val commandError = MutableStateFlow<UiText?>(null)
     private val readError = MutableStateFlow<UiText?>(null)
     private val reload = MutableStateFlow(0)
+    private val today = MutableStateFlow(todayOn(clock))
+
+    init {
+        workScope.launch {
+            dateTicks.collect { today.value = todayOn(clock) }
+        }
+    }
 
     val uiState: StateFlow<CalendarUiState> = combine(
-        combine(month, selectedDate, commandError, readError) { visibleMonth, selected, command, read ->
-            Cursor(visibleMonth, selected, read, command)
+        combine(month, selectedDate, commandError, readError, today) { visibleMonth, selected, command, read, currentDay ->
+            Cursor(visibleMonth, selected, read, command, currentDay)
         },
         reload.flatMapLatest { shiftRepository.observeActivePattern().keepAlive(null) { readError.value = loadError() } },
         reload.flatMapLatest { shiftRepository.observeOverrides().keepAlive(emptyList()) { readError.value = loadError() } },
@@ -64,6 +77,7 @@ class CalendarViewModel(
         CalendarUiState(
             isLoading = false,
             month = cursor.month,
+            today = cursor.today,
             days = days,
             selected = selectedCell,
             selectedDay = cursor.selected?.let { date ->
@@ -74,9 +88,12 @@ class CalendarViewModel(
             commandError = cursor.commandError,
         )
     }.stateIn(
-        scope = viewModelScope,
+        scope = workScope,
         started = SharingStarted.WhileSubscribed(5_000),
-        initialValue = CalendarUiState(month = YearMonth.from(LocalDate.now(clock))),
+        initialValue = CalendarUiState(
+            month = YearMonth.from(todayOn(clock)),
+            today = todayOn(clock),
+        ),
     )
 
     private fun loadError(): UiText = UiText.Res(R.string.calendar_error_load)
@@ -86,6 +103,7 @@ class CalendarViewModel(
         val selected: LocalDate?,
         val loadError: UiText?,
         val commandError: UiText?,
+        val today: LocalDate,
     )
 
     fun showMonth(month: YearMonth) {
@@ -164,7 +182,7 @@ class CalendarViewModel(
 
     /** Runs a write. A failure becomes a command error instead of crashing the screen. */
     private fun command(block: suspend () -> Unit) {
-        viewModelScope.launch {
+        workScope.launch {
             try {
                 block()
             } catch (error: CancellationException) {
@@ -286,9 +304,11 @@ class CalendarViewModel(
 internal const val KEY_MONTH: String = "calendar.month"
 internal const val KEY_DAY: String = "calendar.day"
 
+internal fun todayOn(clock: Clock): LocalDate = LocalDate.now(clock)
+
 internal fun restoreMonth(savedState: SavedStateHandle, clock: Clock): YearMonth =
     savedState.get<String>(KEY_MONTH)?.let { raw -> runCatching { YearMonth.parse(raw) }.getOrNull() }
-        ?: YearMonth.from(LocalDate.now(clock))
+        ?: YearMonth.from(todayOn(clock))
 
 internal fun restoreDay(savedState: SavedStateHandle): LocalDate? =
     savedState.get<String>(KEY_DAY)?.let { raw -> runCatching { LocalDate.parse(raw) }.getOrNull() }

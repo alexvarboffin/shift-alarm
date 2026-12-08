@@ -9,7 +9,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 
-/** Redraws tomorrow's label when the zone or the clock changes. Not exported. */
+/** Redraws tomorrow's label when the zone, the date, or the clock changes. Not exported. */
 class TomorrowTimeZoneReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (!isClockChangeAction(intent.action)) return

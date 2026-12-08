@@ -19,10 +19,12 @@ import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.stateIn
@@ -35,25 +37,34 @@ class ScheduleViewModel internal constructor(
     private val widgetRefresher: HomeWidgetRefresher,
     private val clock: Clock,
     scopeOverride: CoroutineScope?,
+    dateTicks: Flow<Unit> = emptyFlow(),
 ) : ViewModel() {
     private val workScope = scopeOverride ?: viewModelScope
     private val editor = MutableStateFlow<EditorDraft?>(null)
     private val readError = MutableStateFlow<UiText?>(null)
     private val commandError = MutableStateFlow<UiText?>(null)
     private val reload = MutableStateFlow(0)
+    private val today = MutableStateFlow(LocalDate.now(clock))
+
+    init {
+        workScope.launch {
+            dateTicks.collect { today.value = LocalDate.now(clock) }
+        }
+    }
 
     constructor(
         repository: ShiftRepository,
         widgetRefresher: HomeWidgetRefresher,
         clock: Clock,
-    ) : this(repository, widgetRefresher, clock, null)
+        dateTicks: Flow<Unit> = emptyFlow(),
+    ) : this(repository, widgetRefresher, clock, null, dateTicks)
 
     val uiState: StateFlow<ScheduleUiState> = combine(
         reload.flatMapLatest { repository.observePatterns().keepAlive(emptyList()) { readError.value = readFailure() } },
         reload.flatMapLatest { repository.observeActivePattern().keepAlive(null) { readError.value = readFailure() } },
         reload.flatMapLatest { repository.observeShiftTypes().keepAlive(emptyList()) { readError.value = readFailure() } },
         editor,
-        combine(readError, commandError) { read, command -> read to command },
+        combine(readError, commandError, today) { read, command, currentDay -> Triple(read, command, currentDay) },
     ) { patterns, active, storedTypes, draft, errors ->
         ScheduleUiState(
             isLoading = false,
@@ -67,6 +78,7 @@ class ScheduleViewModel internal constructor(
                 )
             },
             activePatternId = active?.id,
+            today = errors.third,
             editor = draft?.toState(storedTypes),
             loadError = errors.first,
             commandError = errors.second,
