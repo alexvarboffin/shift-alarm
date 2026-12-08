@@ -159,6 +159,7 @@ fun CalendarScreen(
                 MonthBody(
                     days = shown.days,
                     selected = shown.selected?.date,
+                    today = shown.today,
                     onSelect = onSelect,
                 )
                 shown.selected?.let { day ->
@@ -240,6 +241,7 @@ private fun monthTitle(month: YearMonth): String {
 private fun MonthBody(
     days: List<CalendarDayUi>,
     selected: LocalDate?,
+    today: LocalDate,
     onSelect: (LocalDate) -> Unit,
 ) {
     BoxWithConstraints(Modifier.fillMaxWidth()) {
@@ -247,7 +249,7 @@ private fun MonthBody(
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
             Column(Modifier.width(cellWidth * 7)) {
                 WeekHeader(cellWidth)
-                MonthGrid(days, selected, onSelect, cellWidth)
+                MonthGrid(days, selected, today, onSelect, cellWidth)
             }
         }
     }
@@ -271,11 +273,11 @@ private fun WeekHeader(cellWidth: Dp) {
 private fun MonthGrid(
     days: List<CalendarDayUi>,
     selected: LocalDate?,
+    today: LocalDate,
     onSelect: (LocalDate) -> Unit,
     cellWidth: Dp,
 ) {
     if (days.isEmpty()) return
-    val today = LocalDate.now()
     val leading = (days.first().date.dayOfWeek.value - 1).coerceAtLeast(0)
     val cells: List<CalendarDayUi?> = List(leading) { null } + days
     cells.chunked(7).forEach { week ->

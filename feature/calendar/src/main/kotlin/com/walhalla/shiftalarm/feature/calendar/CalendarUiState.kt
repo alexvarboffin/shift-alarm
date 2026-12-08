@@ -42,6 +42,7 @@ data class SelectedDayDetail(
 data class CalendarUiState(
     val isLoading: Boolean = true,
     val month: YearMonth = YearMonth.now(),
+    val today: LocalDate = LocalDate.now(),
     val days: List<CalendarDayUi> = emptyList(),
     val selected: CalendarDayUi? = null,
     val selectedDay: SelectedDayDetail? = null,
