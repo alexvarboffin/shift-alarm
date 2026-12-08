@@ -19,8 +19,9 @@ val alarmModule = module {
     single<CoroutineScope>(ApplicationScope) { CoroutineScope(SupervisorJob() + Dispatchers.Default) }
     single<Clock> { SystemZoneClock }
     single<MonotonicClock> { SystemMonotonicClock() }
+    single { RingIds() }
     single { DeviceProtectedAlarmStore(androidContext()) }
     single { AlarmManagerAlarmScheduler(androidContext(), get(), get(), get(), get(), get()) } bind AlarmScheduler::class
-    single { ServiceRingingController(androidContext()) } bind RingingController::class
+    single { ServiceRingingController(androidContext(), get(), get(ApplicationScope)) } bind RingingController::class
     single { AlarmRescheduleWatcher(get(), get(), get(), get(), get(), get(ApplicationScope)) }
 }

@@ -9,27 +9,6 @@ import android.os.Build
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
-
-/**
- * UI-only "a ring is going on" flag. Not a session guard: end races are decided
- * in [com.walhalla.shiftalarm.core.model.RingTimeout.tryEnd] and by the service
- * session ([activeRingId] + [ended]). [end] only sets the flag to false.
- */
-internal object RingingState {
-    private val ringing = MutableStateFlow(false)
-    val isRinging: StateFlow<Boolean> = ringing.asStateFlow()
-
-    fun set(value: Boolean) {
-        ringing.value = value
-    }
-
-    fun end() {
-        ringing.value = false
-    }
-}
 
 /**
  * Sound and vibration of the ring, owned by the service, not by the notification channel.
