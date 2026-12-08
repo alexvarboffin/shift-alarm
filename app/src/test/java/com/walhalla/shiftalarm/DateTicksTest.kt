@@ -26,6 +26,7 @@ class DateTicksTest {
         val job = launch(Dispatchers.Unconfined) {
             dateTicks(source, dateReceiverFlags(33)).collect { emissions += it }
         }
+        assertRegisteredForDateActions(source)
         source.emit(SystemDateActions.TIMEZONE_CHANGED)
         source.emit(SystemDateActions.DATE_CHANGED)
         source.emit(SystemDateActions.TIME_SET)
@@ -41,6 +42,7 @@ class DateTicksTest {
         val job = launch(Dispatchers.Unconfined) {
             dateTicks(source, dateReceiverFlags(33)).collect { emissions += it }
         }
+        assertRegisteredForDateActions(source)
         source.emit("android.intent.action.BOOT_COMPLETED")
         assertEquals(0, emissions.size)
         job.cancel()
@@ -69,6 +71,11 @@ class DateTicksTest {
             job.join()
         }
     }
+}
+
+private fun assertRegisteredForDateActions(source: FakeRegistrar) {
+    assertEquals(SystemDateActions.ALLOWED, source.actions)
+    assertEquals(3, source.actions!!.size)
 }
 
 private class FakeRegistrar : ReceiverRegistrar {

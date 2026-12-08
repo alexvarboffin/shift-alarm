@@ -79,7 +79,14 @@ class RingingService : Service(), KoinComponent {
             removePendingArm = { cancelAutoStop() },
         )
         playback.stop()
-        RingingState.end()
+        // onDestroy runs on the main thread: take the session mutex off it, in the app scope.
+        // Clear the flag only if no newer ring session started on this service since destroy began.
+        val destroyedRingId = activeRingId
+        scope.launch {
+            endMutex.withLock {
+                endRingingFlagIfCurrent(activeRingId, destroyedRingId) { RingingState.end() }
+            }
+        }
         releaseWakeLock()
         super.onDestroy()
     }
@@ -211,7 +218,12 @@ class RingingService : Service(), KoinComponent {
             if (!shouldStopRingingForSession(activeRingId, endingRingId)) return@Runnable
             cancelAutoStop()
             playback.stop()
-            RingingState.end()
+            // Re-check the ringId under the session mutex so a stale stop cannot clear a newer ring.
+            scope.launch {
+                endMutex.withLock {
+                    endRingingFlagIfCurrent(activeRingId, endingRingId) { RingingState.end() }
+                }
+            }
             releaseWakeLock()
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
