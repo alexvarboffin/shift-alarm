@@ -2,6 +2,8 @@ package com.walhalla.shiftalarm.core.alarm
 
 import com.walhalla.shiftalarm.core.model.RingEndEffect
 import com.walhalla.shiftalarm.core.model.RingEndReason
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -41,5 +43,49 @@ class RingingSessionGuardTest {
         assertFalse(
             shouldStopSelfWhenEndIgnored(RingEndEffect.Dismiss, RingEndReason.UserStop, ended = true),
         )
+    }
+
+    @Test
+    fun staleRingIdDoesNotClearRingingFlag() {
+        val steps = mutableListOf<String>()
+        val cleared = endRingingFlagIfCurrent(activeRingId = 2L, endingRingId = 1L) {
+            steps += "end"
+        }
+        assertFalse(cleared)
+        assertEquals(emptyList<String>(), steps)
+    }
+
+    @Test
+    fun matchingRingIdClearsRingingFlagAfterGuard() {
+        val steps = mutableListOf<String>()
+        val cleared = endRingingFlagIfCurrent(activeRingId = 1L, endingRingId = 1L) {
+            steps += "end"
+        }
+        assertTrue(cleared)
+        assertEquals(listOf("end"), steps)
+    }
+
+    @Test
+    fun startForegroundIsRecordedBeforeSessionLock() = runBlocking {
+        val steps = mutableListOf<String>()
+        val ringId = startForegroundBeforeSessionLock(
+            startForeground = { steps += "startForeground" },
+            acquireSession = {
+                steps += "sessionLock"
+                7L
+            },
+        )
+        assertEquals(7L, ringId)
+        assertEquals(listOf("startForeground", "sessionLock"), steps)
+    }
+
+    @Test
+    fun destroyMarksEndedThenRemovesPendingArm() {
+        val steps = mutableListOf<String>()
+        markRingingServiceDestroyed(
+            markEnded = { steps += "ended" },
+            removePendingArm = { steps += "removeArm" },
+        )
+        assertEquals(listOf("ended", "removeArm"), steps)
     }
 }

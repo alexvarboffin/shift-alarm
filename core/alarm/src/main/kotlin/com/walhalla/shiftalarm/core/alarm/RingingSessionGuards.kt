@@ -20,3 +20,39 @@ internal fun shouldStopSelfWhenEndIgnored(
     reason: RingEndReason,
     ended: Boolean,
 ): Boolean = effect is RingEndEffect.Ignore && reason != RingEndReason.Timeout && ended
+
+/**
+ * N-1: clear the UI ringing flag only when this ending session is still the active one.
+ * The guard runs first; [endFlag] is not called for a stale ring.
+ */
+internal fun endRingingFlagIfCurrent(
+    activeRingId: Long,
+    endingRingId: Long,
+    endFlag: () -> Unit,
+): Boolean {
+    if (!shouldStopRingingForSession(activeRingId, endingRingId)) return false
+    endFlag()
+    return true
+}
+
+/**
+ * N-4: startForeground must happen before the session mutex is acquired,
+ * so stopSelf cannot run on a service that has not entered the foreground.
+ */
+internal suspend fun startForegroundBeforeSessionLock(
+    startForeground: () -> Unit,
+    acquireSession: suspend () -> Long,
+): Long {
+    startForeground()
+    return acquireSession()
+}
+
+/** N-5: service destruction marks the session ended and drops the pending arm callback. */
+internal fun markRingingServiceDestroyed(
+    markEnded: () -> Unit,
+    removePendingArm: () -> Unit,
+) {
+    markEnded()
+    removePendingArm()
+}
+

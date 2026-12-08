@@ -55,6 +55,7 @@ class RingingService : Service(), KoinComponent {
     private val handler = Handler(Looper.getMainLooper())
     private val endMutex = Mutex()
     private var autoStopRunnable: Runnable? = null
+    private var pendingArm: Runnable? = null
     private var nextRingId: Long = 0L
     @Volatile private var activeRingId: Long = 0L
     @Volatile private var ended: Boolean = true
@@ -73,7 +74,10 @@ class RingingService : Service(), KoinComponent {
     }
 
     override fun onDestroy() {
-        cancelAutoStop()
+        markRingingServiceDestroyed(
+            markEnded = { ended = true },
+            removePendingArm = { cancelAutoStop() },
+        )
         playback.stop()
         RingingState.end()
         releaseWakeLock()
@@ -86,12 +90,14 @@ class RingingService : Service(), KoinComponent {
         val triggerAt = intent?.getLongExtra(AlarmIntents.EXTRA_TRIGGER_AT_MILLIS, now) ?: now
         val snooze = intent?.getBooleanExtra(AlarmIntents.EXTRA_SNOOZE, false) ?: false
         ringingShiftName = shiftName
-        val ringId = beginRingSession()
         FallbackRingNotification.cancel(this)
+        val notification = buildNotification(shiftName, triggerAt, snooze)
+        val ringId = startForegroundBeforeSessionLock(
+            startForeground = { enterForeground(notification) },
+            acquireSession = { beginRingSession() },
+        )
         releaseWakeLock()
         acquireWakeLock()
-        enterForeground(buildNotification(shiftName, triggerAt, snooze))
-        RingingState.set(true)
         armAutoStop(ringId, RingTimeout.DURATION_MILLIS)
         scope.launch {
             val vibration = if (isUserUnlocked()) {
@@ -108,22 +114,27 @@ class RingingService : Service(), KoinComponent {
         activeRingId = nextRingId
         ended = false
         ringStartedAt = monotonicClock.elapsedRealtime()
+        RingingState.set(true)
         activeRingId
     }
 
     private fun cancelAutoStop() {
         autoStopRunnable?.let { handler.removeCallbacks(it) }
         autoStopRunnable = null
+        pendingArm?.let { handler.removeCallbacks(it) }
+        pendingArm = null
     }
 
     private fun armAutoStop(ringId: Long, delayMillis: Long) {
         val arm = Runnable {
             if (!shouldArmAutoStop(ringId, activeRingId, ended)) return@Runnable
-            cancelAutoStop()
+            autoStopRunnable?.let { handler.removeCallbacks(it) }
             val task = Runnable { scope.launch { onAutoStop(ringId) } }
             autoStopRunnable = task
             handler.postDelayed(task, delayMillis)
         }
+        pendingArm?.let { handler.removeCallbacks(it) }
+        pendingArm = arm
         if (Looper.myLooper() == Looper.getMainLooper()) arm.run() else handler.post(arm)
     }
 
@@ -176,7 +187,9 @@ class RingingService : Service(), KoinComponent {
             }
             return
         }
-        RingingState.end()
+        endMutex.withLock {
+            endRingingFlagIfCurrent(activeRingId, endingId) { RingingState.end() }
+        }
         runThenStopRinging({ stopRinging(endingId) }) {
             val minutes = if (reason == RingEndReason.UserStop) {
                 0
